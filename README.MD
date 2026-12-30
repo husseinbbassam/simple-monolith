@@ -1,118 +1,85 @@
-# Simple Monolith Project
+# Simple Monolith
 
-A .NET 8 Web API for learning Microservices concepts. This is a Product Catalog & Orders system built as a monolith to serve as a starting point for understanding microservices architecture.
+[![CI](https://github.com/husseinbbassam/simple-monolith/actions/workflows/ci.yml/badge.svg)](https://github.com/husseinbbassam/simple-monolith/actions/workflows/ci.yml)
 
-## Features
+A small product and order API in one ASP.NET Core project, with Entity Framework Core and SQLite. It runs on .NET 10
+and needs no other software.
 
-- **Product Management**: Full CRUD operations for products
-- **Order Management**: Place orders with automatic stock deduction
-- **SQLite Database**: Easy local setup with Entity Framework Core
-- **Email Simulation**: Console logging to simulate order confirmation emails
+It is a learning project. The interesting part is a common mistake: selling more than you have.
 
-## Project Structure
+## The overselling problem
 
-```
-ProductCatalogApi/
-├── Models/
-│   ├── Product.cs          # Product entity (Id, Name, Price, StockQuantity)
-│   └── Order.cs            # Order entity (Id, CustomerName, ProductId, OrderDate)
-├── Controllers/
-│   ├── ProductController.cs # CRUD endpoints for products
-│   └── OrderController.cs   # Order placement endpoint
-├── Data/
-│   └── ApplicationDbContext.cs # EF Core database context
-└── Program.cs               # Application configuration
+The first version read the stock, checked it, and saved the new number:
+
+```csharp
+if (product.StockQuantity < 1) return BadRequest("Out of stock");
+product.StockQuantity -= 1;
+await context.SaveChangesAsync();
 ```
 
-## Entities
+Parallel orders read the same number before any of them saves. With 5 items in stock and 40 orders at the same time,
+one run accepted 28 orders and still showed 4 items in stock.
 
-### Product
-- `Id` (int): Primary key
-- `Name` (string): Product name
-- `Price` (decimal): Product price
-- `StockQuantity` (int): Available stock
+Now the check and the change are one SQL statement, in the same transaction as the order:
 
-### Order
-- `Id` (int): Primary key
-- `CustomerName` (string): Name of the customer
-- `ProductId` (int): Foreign key to Product
-- `OrderDate` (DateTime): When the order was placed
+```csharp
+var updated = await context.Products
+    .Where(product => product.Id == request.ProductId && product.StockQuantity > 0)
+    .ExecuteUpdateAsync(set => set.SetProperty(
+        product => product.StockQuantity, product => product.StockQuantity - 1));
+```
 
-## API Endpoints
+If no row was changed, there was nothing left. The same 40 orders now give exactly 5 sales and 35 "out of stock" answers.
+[A test](tests/ProductCatalogApi.Tests/ApiTests.cs) checks this.
 
-### Products
+Editing a product had a similar problem: a client that sent back an old stock number undid the orders in between.
+So `PUT` no longer changes the stock, and there is a separate `restock` call that adds to it.
 
-- `GET /api/Product` - Get all products
-- `GET /api/Product/{id}` - Get a specific product
-- `POST /api/Product` - Create a new product
-- `PUT /api/Product/{id}` - Update a product
-- `DELETE /api/Product/{id}` - Delete a product
+## Run it
 
-### Orders
-
-- `POST /api/Order/PlaceOrder` - Place a new order
-  - Checks if product exists
-  - Verifies stock availability
-  - Deducts stock quantity
-  - Saves the order
-  - Logs email confirmation simulation
-- `GET /api/Order` - Get all orders
-- `GET /api/Order/{id}` - Get a specific order
-
-## Getting Started
-
-### Prerequisites
-
-- .NET 8 SDK or later
-
-### Running the Application
-
-1. Clone the repository
-2. Navigate to the project directory
-3. Run the application:
+You need the .NET 10 SDK.
 
 ```bash
-dotnet run
+dotnet run --project src
 ```
 
-The API will start on `http://localhost:5108` (or the port specified in `launchSettings.json`).
-
-### Example Usage
-
-**Create a Product:**
 ```bash
 curl -X POST http://localhost:5108/api/Product \
   -H "Content-Type: application/json" \
-  -d '{"name":"Gaming Laptop","price":1299.99,"stockQuantity":10}'
-```
+  -d '{"name": "Laptop", "price": 1299.99, "stockQuantity": 10}'
 
-**Get All Products:**
-```bash
-curl -X GET http://localhost:5108/api/Product
-```
-
-**Place an Order:**
-```bash
 curl -X POST http://localhost:5108/api/Order/PlaceOrder \
   -H "Content-Type: application/json" \
-  -d '{"customerName":"John Doe","productId":1}'
+  -d '{"customerName": "Ada", "productId": 1}'
 ```
 
-When an order is placed, you'll see console output like:
+The database is the file `src/productcatalog.db`, created on the first start. Delete it to start again.
+
+| Request | What it does |
+|---|---|
+| `GET /api/Product`, `GET /api/Product/{id}` | Read products |
+| `POST /api/Product` | Create a product |
+| `PUT /api/Product/{id}` | Change name and price |
+| `POST /api/Product/{id}/restock` | Add to the stock |
+| `DELETE /api/Product/{id}` | Delete a product, or 409 if it has orders |
+| `POST /api/Order/PlaceOrder` | Order one item: 404 for an unknown product, 409 if it is out of stock |
+| `GET /api/Order`, `GET /api/Order/{id}` | Read orders |
+
+## Tests
+
+```bash
+dotnet test
 ```
-[EMAIL SIMULATION] Sending confirmation email to customer: John Doe
-[EMAIL SIMULATION] Order #1 placed for product: Gaming Laptop
-```
 
-## Database
+The tests call the API over HTTP, each with its own SQLite file.
 
-The application uses SQLite with Entity Framework Core. The database file (`productcatalog.db`) is automatically created in the project root on first run.
+## Limits
 
-## Future Enhancements
+- An order is always for one item of one product.
+- The confirmation e-mail is only a log message.
+- There is no login, and lists have no paging.
+- The database is created without migrations, so a changed model needs a new database file.
 
-This monolithic application can be evolved into microservices by:
-- Separating Product Catalog and Order services
-- Implementing message queues for inter-service communication
-- Adding API Gateway
-- Implementing distributed transactions
-- Adding authentication and authorization
+## License
+
+[MIT](LICENSE)
