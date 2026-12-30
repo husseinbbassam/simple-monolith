@@ -29,10 +29,18 @@ PUT {{ProductCatalogApi_HostAddress}}/api/Product/1
 Content-Type: application/json
 
 {
-  "id": 1,
   "name": "Gaming Laptop Pro",
-  "price": 1499.99,
-  "stockQuantity": 8
+  "price": 1499.99
+}
+
+###
+
+### Add 5 items to the stock
+POST {{ProductCatalogApi_HostAddress}}/api/Product/1/restock
+Content-Type: application/json
+
+{
+  "quantity": 5
 }
 
 ###
